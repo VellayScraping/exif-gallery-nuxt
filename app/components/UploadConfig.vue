@@ -34,6 +34,7 @@ function handleSaveProvider(providerData: Omit<AIProviderConfig, 'id' | 'created
   else {
     // 添加新供应商
     selectProvider(addProvider(providerData))
+    aiConfig.value.enabled = true
   }
   editingProvider.value = null
 }
@@ -166,18 +167,7 @@ function selectProvider(providerId: string) {
             <div class="ml-6 flex flex-col gap-4">
               <!-- 供应商列表 -->
               <div>
-                <div class="mb-2 flex items-center justify-between">
-                  <Label>{{ $t('ai_config.providers') }}</Label>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    class="text-xs h-7"
-                    @click="openAddProviderDialog"
-                  >
-                    <div class="i-lucide-plus" />
-                    {{ $t('ai_config.add_provider') }}
-                  </Button>
-                </div>
+                <Label class="mb-2">{{ $t('ai_config.providers') }}</Label>
                 <div class="flex flex-col gap-2">
                   <div
                     v-for="provider in Object.values(aiConfig.providers)"
@@ -203,7 +193,7 @@ function selectProvider(providerId: string) {
                           {{ provider.name }}
                         </div>
                         <div class="text-xs text-muted-foreground truncate">
-                          {{ provider.type }}
+                          {{ provider.type === 'gemini' ? 'Gemini' : provider.apiFormat === 'responses' ? 'Responses' : 'Chat Completions' }}
                           <span v-if="provider.model" class="ml-1">• {{ formatModelName(provider.model) }}</span>
                         </div>
                       </div>
@@ -237,6 +227,17 @@ function selectProvider(providerId: string) {
               </div>
             </div>
           </CollapsibleContent>
+          <button
+            type="button"
+            class="mt-2 p-3 text-left border border-primary/60 rounded-lg border-dashed flex gap-3 w-full items-center hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+            @click="openAddProviderDialog"
+          >
+            <span class="i-lucide-plus text-primary shrink-0" />
+            <span class="min-w-0">
+              <span class="text-sm font-medium block">{{ $t('ai_config.custom_api') }}</span>
+              <span class="text-xs text-muted-foreground block">{{ $t('ai_config.custom_hint') }}</span>
+            </span>
+          </button>
         </Collapsible>
       </template>
     </UploadConfigCard>

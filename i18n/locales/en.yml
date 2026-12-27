@@ -85,8 +85,11 @@ ai_config:
   add_provider: Add Provider
   add_provider_desc: Add a new AI provider configuration
   provider_name: Provider Name
-  provider_name_placeholder: e.g. OpenAI, Anthropic, Claude
-  openai_compatible: Custom (OpenAI compatible)
+  provider_name_placeholder: e.g. SiliconFlow, Model Studio, My gateway
+  custom_api: Custom API
+  custom_hint: Enter a third-party URL, API key and model ID
+  custom_desc: Name your service and choose its protocol. Most compatible services use Chat Completions. Full endpoint URLs select the protocol automatically.
+  save_enable: Save and enable
   endpoint_hint: Enter a base URL or full endpoint. Use a trusted service as it receives your key and images.
   invalid_url: Use HTTPS or local HTTP without credentials, query parameters or fragments.
   manual_hint: Enter a vision model ID directly. Fetching models is optional.

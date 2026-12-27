@@ -27,6 +27,14 @@ const apiKey = ref(props.provider?.apiKey || '')
 const baseUrl = ref(props.provider?.baseURL || '')
 const model = ref(props.provider?.model || '')
 const apiFormat = ref<'completions' | 'responses'>(props.provider?.apiFormat || 'completions')
+const protocol = computed({
+  get: () => type.value === 'gemini' ? 'gemini' as const : apiFormat.value,
+  set: (value: 'completions' | 'responses' | 'gemini') => {
+    type.value = value === 'gemini' ? 'gemini' : 'openai'
+    if (value !== 'gemini')
+      apiFormat.value = value
+  },
+})
 const availableModels = ref<string[]>([])
 const isLoadingModels = ref(false)
 const endpoint = computed(() => parseAIEndpoint(baseUrl.value, type.value))
@@ -43,6 +51,14 @@ function clearDiscovery() {
 
 watch([apiKey, baseUrl, type], clearDiscovery)
 onBeforeUnmount(clearDiscovery)
+watch(baseUrl, (raw) => {
+  if (providerId.value === 'openai' || providerId.value === 'gemini')
+    return
+  if (/\/models\/[^/]+:generateContent\/?$/i.test(raw.trim()))
+    type.value = 'gemini'
+  else if (/\/(?:chat\/completions|responses)\/?$/i.test(raw.trim()))
+    type.value = 'openai'
+})
 watch(endpoint, (value) => {
   if (value?.format)
     apiFormat.value = value.format
@@ -141,9 +157,9 @@ watch(() => props.open, (isOpen) => {
   <Dialog :open="open" @update:open="emit('update:open', $event)">
     <DialogContent class="max-h-[90dvh] overflow-y-auto">
       <DialogHeader>
-        <DialogTitle>{{ isEditing ? $t('ai_config.edit_provider') : $t('ai_config.add_provider') }}</DialogTitle>
+        <DialogTitle>{{ isEditing ? $t('ai_config.edit_provider') : $t('ai_config.custom_api') }}</DialogTitle>
         <DialogDescription>
-          {{ isEditing ? $t('ai_config.edit_provider_desc') : $t('ai_config.add_provider_desc') }}
+          {{ isEditing ? $t('ai_config.edit_provider_desc') : $t('ai_config.custom_desc') }}
         </DialogDescription>
       </DialogHeader>
       <div class="py-4 flex flex-col gap-4">
@@ -156,42 +172,6 @@ watch(() => props.open, (isOpen) => {
             :placeholder="$t('ai_config.provider_name_placeholder')"
             :disabled="isEditing && providerId === 'openai' || providerId === 'gemini'"
           />
-        </div>
-
-        <!-- 供应商类型 -->
-        <div>
-          <Label for="provider-type">{{ $t('ai_config.provider_type') }}</Label>
-          <Select id="provider-type" v-model="type" :disabled="isEditing && (providerId === 'openai' || providerId === 'gemini')">
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="openai">
-                {{ $t('ai_config.openai_compatible') }}
-              </SelectItem>
-              <SelectItem value="gemini">
-                Gemini
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <!-- API 格式 (仅 OpenAI 兼容供应商显示) -->
-        <div v-if="type === 'openai'">
-          <Label for="provider-api-format">{{ $t('ai_config.api_format') || 'API 格式' }}</Label>
-          <Select id="provider-api-format" v-model="apiFormat" :disabled="!!endpoint?.format">
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="completions">
-                Chat Completions API
-              </SelectItem>
-              <SelectItem value="responses">
-                Responses API
-              </SelectItem>
-            </SelectContent>
-          </Select>
         </div>
 
         <!-- Base URL -->
@@ -207,6 +187,26 @@ watch(() => props.open, (isOpen) => {
           <p class="text-xs mt-1" :class="baseUrl && !endpoint ? 'text-destructive' : 'text-muted-foreground'">
             {{ $t(baseUrl && !endpoint ? 'ai_config.invalid_url' : 'ai_config.endpoint_hint') }}
           </p>
+        </div>
+
+        <div v-if="providerId !== 'gemini'">
+          <Label for="provider-protocol">{{ $t('ai_config.provider_type') }}</Label>
+          <Select v-model="protocol" :disabled="!!endpoint?.format || /:generateContent\/?$/i.test(baseUrl.trim())">
+            <SelectTrigger id="provider-protocol">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="completions">
+                Chat Completions
+              </SelectItem>
+              <SelectItem value="responses">
+                Responses
+              </SelectItem>
+              <SelectItem v-if="providerId !== 'openai'" value="gemini">
+                Gemini GenerateContent
+              </SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         <!-- API Key -->
@@ -262,7 +262,7 @@ watch(() => props.open, (isOpen) => {
           {{ $t('ai_config.cancel') }}
         </Button>
         <Button :disabled="!canSave" @click="handleSave">
-          {{ $t('ai_config.save') }}
+          {{ isEditing ? $t('ai_config.save') : $t('ai_config.save_enable') }}
         </Button>
       </DialogFooter>
     </DialogContent>

@@ -85,8 +85,11 @@ ai_config:
   add_provider: 添加服务商
   add_provider_desc: 添加一个新的 AI 服务商配置
   provider_name: 服务商名称
-  provider_name_placeholder: 例如：OpenAI, Anthropic, Claude
-  openai_compatible: 自定义（兼容 OpenAI）
+  provider_name_placeholder: 例如：硅基流动、阿里云百炼、我的中转站
+  custom_api: 自定义 API
+  custom_hint: 手动填写其他厂商的接口地址、密钥和模型 ID
+  custom_desc: 服务商名称可自由填写。多数兼容接口使用 Chat Completions，粘贴完整接口地址可自动识别协议。
+  save_enable: 保存并启用
   endpoint_hint: 支持基础地址或完整接口地址。密钥和图片会发送到该地址，请只使用可信服务。
   invalid_url: 请填写 HTTPS 地址，本机可用 HTTP。请移除账号、查询参数和片段。
   manual_hint: 可直接填写支持图片的模型 ID，无需获取列表。
