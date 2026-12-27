@@ -78,7 +78,7 @@ ai_config:
   secret_key: 密钥
   secret_key_placeholder: 请输入 API 密钥
   base_url: API 地址
-  base_url_placeholder: 请输入 API 地址，空则使用默认地址
+  base_url_placeholder: https://api.example.com/v1
   model: 模型
   model_placeholder: 请输入模型名称
   api_format: API 格式
@@ -86,7 +86,12 @@ ai_config:
   add_provider_desc: 添加一个新的 AI 服务商配置
   provider_name: 服务商名称
   provider_name_placeholder: 例如：OpenAI, Anthropic, Claude
-  provider_type: 服务商类型
+  openai_compatible: 自定义（兼容 OpenAI）
+  endpoint_hint: 支持基础地址或完整接口地址。密钥和图片会发送到该地址，请只使用可信服务。
+  invalid_url: 请填写 HTTPS 地址，本机可用 HTTP。请移除账号、查询参数和片段。
+  manual_hint: 可直接填写支持图片的模型 ID，无需获取列表。
+  manual_fallback: 无法获取列表，仍可手动填写模型 ID。
+  provider_type: 接口协议
   edit_provider: 编辑服务商
   edit_provider_desc: 编辑现有的 AI 服务商配置
   edit: 编辑

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AIProviderConfig, ProviderType } from '../composables/useAIConfig'
-import { fetchModels } from '../utils/aiProviders'
+import { fetchModels, parseAIEndpoint } from '../utils/aiProviders'
 
 interface Props {
   provider?: AIProviderConfig
@@ -24,112 +24,76 @@ const providerId = computed(() => props.provider?.id || `custom-${Date.now()}`)
 const name = ref(props.provider?.name || '')
 const type = ref<ProviderType>(props.provider?.type || 'openai')
 const apiKey = ref(props.provider?.apiKey || '')
-const baseUrl = ref(props.provider?.baseURL || getDefaultBaseUrl(type.value))
+const baseUrl = ref(props.provider?.baseURL || '')
 const model = ref(props.provider?.model || '')
 const apiFormat = ref<'completions' | 'responses'>(props.provider?.apiFormat || 'completions')
 const availableModels = ref<string[]>([])
 const isLoadingModels = ref(false)
-const testConnectionResult = ref<{ success: boolean, error?: string, modelCount?: number } | null>(null)
+const endpoint = computed(() => parseAIEndpoint(baseUrl.value, type.value))
+const canSave = computed(() => !!(name.value.trim() && model.value.trim() && apiKey.value.trim() && endpoint.value))
+const discoveryFailed = ref(false)
+let pending: AbortController | undefined
 
-// 监听类型变化，自动更新默认 baseURL
-watch(type, (newType) => {
-  if (!props.provider) {
-    baseUrl.value = getDefaultBaseUrl(newType)
-  }
+function clearDiscovery() {
+  pending?.abort()
+  availableModels.value = []
+  discoveryFailed.value = false
+  isLoadingModels.value = false
+}
+
+watch([apiKey, baseUrl, type], clearDiscovery)
+onBeforeUnmount(clearDiscovery)
+watch(endpoint, (value) => {
+  if (value?.format)
+    apiFormat.value = value.format
 })
 
-// 获取默认 baseURL
-function getDefaultBaseUrl(providerType: ProviderType): string {
-  switch (providerType) {
-    case 'openai':
-      return 'https://api.openai.com/v1/'
-    case 'gemini':
-      return 'https://generativelanguage.googleapis.com/v1beta'
-    default:
-      return ''
-  }
-}
-
-// 标准化 base URL（确保以 / 结尾）
-function normalizeBaseUrl(url: string): string {
-  return url.endsWith('/') ? url : `${url}/`
-}
-
-// Fetch 模型列表
 async function fetchModelsList() {
-  if (!apiKey.value) {
+  if (!apiKey.value.trim() || !endpoint.value)
     return
-  }
-
-  // Gemini 不需要 base URL，但 OpenAI 需要
-  if (type.value === 'openai' && !baseUrl.value) {
-    return
-  }
-
+  clearDiscovery()
+  const controller = new AbortController()
+  pending = controller
   isLoadingModels.value = true
-  availableModels.value = []
-  testConnectionResult.value = null
   try {
-    const tempConfig: AIProviderConfig = {
+    const models = await fetchModels({
       id: 'temp',
-      name: name.value,
+      name: name.value.trim(),
       type: type.value,
-      apiKey: apiKey.value,
-      baseURL: baseUrl.value ? normalizeBaseUrl(baseUrl.value) : undefined,
-      model: model.value,
+      apiKey: apiKey.value.trim(),
+      baseURL: endpoint.value.baseURL,
       enabled: false,
       createdAt: Date.now(),
-    }
-
-    const models = await fetchModels(tempConfig)
-    availableModels.value = models.map(m => m.id)
-
-    // 如果当前 model 不在列表中且列表不为空，自动选择第一个
-    if (availableModels.value.length > 0 && !availableModels.value.includes(model.value!)) {
-      model.value = availableModels.value[0]!
-    }
-
-    // 显示成功提示，包含模型数量
-    if (availableModels.value.length > 0) {
-      testConnectionResult.value = {
-        success: true,
-        error: undefined,
-        modelCount: availableModels.value.length,
-      }
-    }
-    else {
-      testConnectionResult.value = {
-        success: false,
-        error: 'No models available',
-      }
+    }, controller.signal)
+    if (!controller.signal.aborted) {
+      availableModels.value = models.map(m => m.id)
+      discoveryFailed.value = !models.length
     }
   }
-  catch (error) {
-    console.error('Failed to fetch models:', error)
-    testConnectionResult.value = {
-      success: false,
-      error: error instanceof Error ? error.message : 'Failed to fetch models',
-    }
+  catch {
+    if (!controller.signal.aborted)
+      discoveryFailed.value = true
   }
   finally {
-    isLoadingModels.value = false
+    if (!controller.signal.aborted)
+      isLoadingModels.value = false
   }
 }
 
 // 保存
 function handleSave() {
-  if (!name.value || !apiKey.value) {
+  if (!canSave.value || !endpoint.value) {
     return
   }
 
   emit('save', {
-    name: name.value,
+    name: name.value.trim(),
     type: type.value,
-    apiKey: apiKey.value,
-    baseURL: baseUrl.value ? normalizeBaseUrl(baseUrl.value) : undefined,
-    model: model.value!,
+    apiKey: apiKey.value.trim(),
+    baseURL: endpoint.value.baseURL,
+    model: model.value.trim(),
     enabled: props.provider?.enabled ?? true,
-    apiFormat: type.value === 'openai' ? apiFormat.value : undefined,
+    apiFormat: type.value === 'openai' ? endpoint.value.format ?? apiFormat.value : undefined,
   })
 
   // 重置表单
@@ -148,11 +112,10 @@ function resetForm() {
   name.value = ''
   type.value = 'openai'
   apiKey.value = ''
-  baseUrl.value = getDefaultBaseUrl('openai')
+  baseUrl.value = ''
   model.value = ''
   apiFormat.value = 'completions'
-  availableModels.value = []
-  testConnectionResult.value = null
+  clearDiscovery()
 }
 
 // 监听 open 变化，重置表单
@@ -162,11 +125,10 @@ watch(() => props.open, (isOpen) => {
     name.value = props.provider.name
     type.value = props.provider.type
     apiKey.value = props.provider.apiKey
-    baseUrl.value = props.provider.baseURL || getDefaultBaseUrl(props.provider.type)
+    baseUrl.value = props.provider.baseURL || (props.provider.type === 'openai' ? 'https://api.openai.com/v1' : 'https://generativelanguage.googleapis.com/v1beta')
     model.value = props.provider.model || ''
     apiFormat.value = props.provider.apiFormat || 'completions'
-    availableModels.value = []
-    testConnectionResult.value = null
+    clearDiscovery()
   }
   else if (!isOpen) {
     // 关闭时重置
@@ -177,7 +139,7 @@ watch(() => props.open, (isOpen) => {
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent>
+    <DialogContent class="max-h-[90dvh] overflow-y-auto">
       <DialogHeader>
         <DialogTitle>{{ isEditing ? $t('ai_config.edit_provider') : $t('ai_config.add_provider') }}</DialogTitle>
         <DialogDescription>
@@ -205,7 +167,7 @@ watch(() => props.open, (isOpen) => {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="openai">
-                OpenAI Compatible
+                {{ $t('ai_config.openai_compatible') }}
               </SelectItem>
               <SelectItem value="gemini">
                 Gemini
@@ -217,7 +179,7 @@ watch(() => props.open, (isOpen) => {
         <!-- API 格式 (仅 OpenAI 兼容供应商显示) -->
         <div v-if="type === 'openai'">
           <Label for="provider-api-format">{{ $t('ai_config.api_format') || 'API 格式' }}</Label>
-          <Select id="provider-api-format" v-model="apiFormat">
+          <Select id="provider-api-format" v-model="apiFormat" :disabled="!!endpoint?.format">
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
@@ -238,8 +200,13 @@ watch(() => props.open, (isOpen) => {
           <Input
             id="provider-base-url"
             v-model="baseUrl"
+            type="url"
+            spellcheck="false"
             :placeholder="$t('ai_config.base_url_placeholder')"
           />
+          <p class="text-xs mt-1" :class="baseUrl && !endpoint ? 'text-destructive' : 'text-muted-foreground'">
+            {{ $t(baseUrl && !endpoint ? 'ai_config.invalid_url' : 'ai_config.endpoint_hint') }}
+          </p>
         </div>
 
         <!-- API Key -->
@@ -262,7 +229,7 @@ watch(() => props.open, (isOpen) => {
               variant="ghost"
               size="sm"
               class="text-xs h-6"
-              :disabled="isLoadingModels"
+              :disabled="isLoadingModels || !endpoint || !apiKey.trim()"
               @click="fetchModelsList"
             >
               <div
@@ -272,30 +239,29 @@ watch(() => props.open, (isOpen) => {
               {{ $t('ai_config.fetch_models') }}
             </Button>
           </div>
-          <ModelCombobox
+          <Input
+            id="provider-model"
             v-model="model"
-            :models="availableModels"
+            list="provider-models"
+            autocomplete="off"
+            spellcheck="false"
             :placeholder="$t('ai_config.model_placeholder')"
           />
-        </div>
-
-        <!-- 测试连接结果 -->
-        <div v-if="testConnectionResult" class="text-xs p-2 border rounded">
-          <div v-if="testConnectionResult.success" class="text-green-600 flex items-center">
-            <div class="i-lucide-check-circle mr-1" />
-            {{ $t('ai_config.connection_success') }} ({{ testConnectionResult.modelCount }} {{ $t('ai_config.models') }})
-          </div>
-          <div v-else class="text-red-600 flex items-center">
-            <div class="i-lucide-x-circle mr-1" />
-            {{ $t('ai_config.connection_failed') }}: {{ testConnectionResult.error }}
-          </div>
+          <datalist id="provider-models">
+            <option v-for="id in availableModels" :key="id" :value="id" />
+          </datalist>
+          <p class="text-xs text-muted-foreground mt-1">
+            <span v-if="discoveryFailed">{{ $t('ai_config.manual_fallback') }}</span>
+            <span v-else-if="availableModels.length">{{ availableModels.length }} {{ $t('ai_config.models') }}</span>
+            <span v-else>{{ $t('ai_config.manual_hint') }}</span>
+          </p>
         </div>
       </div>
       <DialogFooter class="gap-y-2">
         <Button variant="outline" @click="handleCancel">
           {{ $t('ai_config.cancel') }}
         </Button>
-        <Button :disabled="!name || !apiKey" @click="handleSave">
+        <Button :disabled="!canSave" @click="handleSave">
           {{ $t('ai_config.save') }}
         </Button>
       </DialogFooter>

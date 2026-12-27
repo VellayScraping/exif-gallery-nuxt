@@ -78,7 +78,7 @@ ai_config:
   secret_key: Secret Key
   secret_key_placeholder: Please enter API key
   base_url: API URL
-  base_url_placeholder: Enter API URL, leave empty for default
+  base_url_placeholder: https://api.example.com/v1
   model: Model
   model_placeholder: Enter model name
   api_format: API Format
@@ -86,7 +86,12 @@ ai_config:
   add_provider_desc: Add a new AI provider configuration
   provider_name: Provider Name
   provider_name_placeholder: e.g. OpenAI, Anthropic, Claude
-  provider_type: Provider Type
+  openai_compatible: Custom (OpenAI compatible)
+  endpoint_hint: Enter a base URL or full endpoint. Use a trusted service as it receives your key and images.
+  invalid_url: Use HTTPS or local HTTP without credentials, query parameters or fragments.
+  manual_hint: Enter a vision model ID directly. Fetching models is optional.
+  manual_fallback: Model list unavailable. You can still enter the model ID manually.
+  provider_type: API protocol
   edit_provider: Edit Provider
   edit_provider_desc: Edit existing AI provider configuration
   edit: Edit

@@ -33,7 +33,7 @@ function handleSaveProvider(providerData: Omit<AIProviderConfig, 'id' | 'created
   }
   else {
     // 添加新供应商
-    addProvider(providerData)
+    selectProvider(addProvider(providerData))
   }
   editingProvider.value = null
 }

@@ -1,6 +1,7 @@
 import type { LanguageModel } from 'ai'
 import type { AIProviderConfig } from '../composables/useAIConfig'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 
 // 模型信息接口
@@ -12,168 +13,81 @@ export interface AIModel {
   owned_by?: string
 }
 
+// Accept either a service root or a complete generation endpoint.
+export function parseAIEndpoint(raw: string, type: AIProviderConfig['type']) {
+  try {
+    const url = new URL(raw.trim())
+    if (url.username || url.password || url.search || url.hash)
+      return null
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    if (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))
+      return null
+
+    const path = url.pathname.replace(/\/+$/, '')
+    if (type === 'gemini') {
+      const base = path.replace(/\/models(?:\/[^/]+:generateContent)?$/i, '')
+      return { baseURL: url.origin + base, format: undefined }
+    }
+    const suffix = path.match(/\/(chat\/completions|responses|models)$/i)?.[1]?.toLowerCase()
+    const format: AIProviderConfig['apiFormat'] = suffix === 'responses' ? 'responses' : suffix === 'chat/completions' ? 'completions' : undefined
+    return { baseURL: url.origin + (suffix ? path.slice(0, -suffix.length - 1) : path), format } as const
+  }
+  catch {
+    return null
+  }
+}
+
+function endpointFor(provider: AIProviderConfig) {
+  const fallback = provider.type === 'gemini' ? 'https://generativelanguage.googleapis.com/v1beta' : 'https://api.openai.com/v1'
+  return parseAIEndpoint(provider.baseURL || fallback, provider.type)
+}
+
 export function createAIClient(provider: AIProviderConfig): LanguageModel | null {
-  if (!provider.apiKey) {
-    console.error('[AI] API key is missing for provider:', provider.id)
+  const endpoint = endpointFor(provider)
+  if (!endpoint || !provider.apiKey)
     return null
-  }
 
-  try {
-    switch (provider.type) {
-      case 'openai': {
-        const client = createOpenAICompatible({
-          name: provider.id === 'openai' ? 'openai' : provider.id,
-          baseURL: provider.baseURL || 'https://api.openai.com/v1',
-          apiKey: provider.apiKey,
-        })
-        const modelId = provider.model || 'gpt-4o'
+  const options = { baseURL: endpoint.baseURL, apiKey: provider.apiKey }
+  if (provider.type === 'gemini')
+    return createGoogleGenerativeAI(options)(provider.model || 'gemini-3.1-flash-lite')
 
-        return client.chatModel(modelId)
-      }
-      case 'gemini': {
-        const client = createGoogleGenerativeAI({
-          baseURL: provider.baseURL || undefined,
-          apiKey: provider.apiKey,
-        })
-        // 使用自定义模型或默认模型
-        const modelId = provider.model || 'gemini-3.1-flash-lite'
-        return client(modelId)
-      }
-      default:
-        console.error('[AI] Unsupported provider type:', provider.type)
-        return null
-    }
-  }
-  catch (error) {
-    console.error('[AI] Failed to create client for provider:', provider.id, error)
-    return null
-  }
+  const model = provider.model || 'gpt-4o'
+  if ((endpoint.format ?? provider.apiFormat) === 'responses')
+    return createOpenAI(options).responses(model)
+
+  return createOpenAICompatible({ ...options, name: provider.id }).chatModel(model)
 }
 
-/**
- * 从供应商获取模型列表
- * 支持不同供应商的模型获取方式：
- * - OpenAI: 使用 /models 端点
- * - Gemini: 使用 models.list 端点 https://generativelanguage.googleapis.com/v1beta/models
- */
-export async function fetchModels(
-  provider: AIProviderConfig,
-): Promise<AIModel[]> {
-  if (!provider.apiKey) {
-    console.error('[AI] API key is missing for provider:', provider.id)
+// Discovery is optional. Many compatible services only implement generation.
+export async function fetchModels(provider: AIProviderConfig, signal?: AbortSignal): Promise<AIModel[]> {
+  const endpoint = endpointFor(provider)
+  if (!endpoint || !provider.apiKey)
     return []
-  }
 
-  try {
-    // Gemini 使用 models.list 端点
-    if (provider.type === 'gemini') {
-      const url = new URL('https://generativelanguage.googleapis.com/v1beta/models')
-      url.searchParams.append('key', provider.apiKey)
+  const gemini = provider.type === 'gemini'
+  const headers = new Headers()
+  if (gemini)
+    headers.set('x-goog-api-key', provider.apiKey)
+  else
+    headers.set('Authorization', `Bearer ${provider.apiKey}`)
 
-      const response = await fetch(url.toString(), {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      })
+  const response = await fetch(`${endpoint.baseURL}/models`, { headers, signal, redirect: 'error' })
+  if (!response.ok)
+    throw new Error(`HTTP ${response.status}`)
 
-      if (!response.ok) {
-        console.error('[AI] Failed to fetch Gemini models:', response.status, response.statusText)
-        const errorText = await response.text()
-        console.error('[AI] Error response:', errorText)
-        return []
-      }
-
-      const data = await response.json()
-
-      // Gemini 响应格式: { models: [{ name: "models/gemini-1.5-flash-001", baseModelId: "gemini-1.5-flash", ... }] }
-      if (data.models && Array.isArray(data.models)) {
-        return data.models.map((m: any) => ({
-          id: m.baseModelId || m.name,
-          name: m.displayName || m.baseModelId,
-          description: m.description,
-        }))
-      }
-
-      console.error('[AI] Unexpected Gemini response format')
+  const data = await response.json() as { models?: unknown, data?: unknown }
+  const items: unknown = gemini ? data.models : data.data
+  if (!Array.isArray(items))
+    return []
+  return items.flatMap((item: unknown) => {
+    if (!item || typeof item !== 'object')
       return []
-    }
-
-    // OpenAI 兼容的 API 使用 /models 端点
-    if (provider.type === 'openai') {
-      if (!provider.baseURL) {
-        console.error('[AI] Base URL is missing for provider:', provider.id)
-        return []
-      }
-
-      // 确保 baseURL 以 / 结尾，避免 URL 拼接问题
-      const normalizedBaseURL = provider.baseURL.endsWith('/') ? provider.baseURL : `${provider.baseURL}/`
-      const url = new URL(`${normalizedBaseURL}models`)
-
-      const response = await fetch(url.toString(), {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${provider.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-      })
-
-      if (!response.ok) {
-        console.error('[AI] Failed to fetch OpenAI models:', response.status, response.statusText)
-        const errorText = await response.text()
-        console.error('[AI] Error response:', errorText)
-        return []
-      }
-
-      const data = await response.json()
-
-      // OpenAI 响应格式: { object: "list", data: [{ id: "gpt-4o", object: "model", ... }] }
-      if (data.data && Array.isArray(data.data)) {
-        return data.data.map((m: any) => ({
-          id: m.id,
-          name: m.name || m.id,
-          description: m.description,
-          created: m.created,
-          owned_by: m.owned_by,
-        }))
-      }
-
-      console.error('[AI] Unexpected OpenAI response format')
+    const entry = item as Record<string, unknown>
+    const id = gemini ? entry.name ?? entry.baseModelId : entry.id
+    if (typeof id !== 'string' || !id.trim())
       return []
-    }
-
-    console.error('[AI] Unsupported provider type for fetching models:', provider.type)
-    return []
-  }
-  catch (error) {
-    console.error('[AI] Error fetching models:', error)
-    return []
-  }
-}
-
-/**
- * 测试供应商连接
- */
-export async function testProviderConnection(
-  provider: AIProviderConfig,
-): Promise<{ success: boolean, error?: string }> {
-  if (!provider.apiKey) {
-    return { success: false, error: 'API key is missing' }
-  }
-
-  if (!provider.baseURL) {
-    return { success: false, error: 'Base URL is missing' }
-  }
-
-  try {
-    // 尝试获取模型列表来测试连接
-    await fetchModels(provider)
-    return { success: true }
-  }
-  catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-    return { success: false, error: errorMessage }
-  }
+    return [{ id: gemini ? id.replace(/^models\//, '') : id }]
+  })
 }
 
 /**
